@@ -1,0 +1,10 @@
+fallback_destination_prod: null
+routes:
+  - tenant_id: "tenant-pilot"
+    env: "prod"
+    destination_id: "cloud_primary.gemini_api.eu.v1"
+    destination_ref: "destinations/cloud_primary.gemini_api.eu.v1.yaml"
+  - tenant_id: "tenant-pilot"
+    env: "eval"
+    destination_id: "cloud_primary.gemini_api.eu.v1"
+    destination_ref: "destinations/cloud_primary.gemini_api.eu.v1.yaml"

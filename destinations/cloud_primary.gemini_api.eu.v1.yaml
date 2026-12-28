@@ -1,0 +1,12 @@
+destination_id: "cloud_primary.gemini_api.eu.v1"
+provider_product_id: "google.gemini_api.vertex_eu"
+region: "europe-west4"
+retention_policy: "zero_data_retention"
+data_classification_max: "confidential"
+approved_models:
+  - "gemini-2.5-flash"
+  - "gemini-2.5-pro"
+approved_aliases:
+  - "gemini-2.5-flash-001"
+  - "gemini-2.5-pro-001"
+immutable: true

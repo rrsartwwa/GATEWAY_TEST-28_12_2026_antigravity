@@ -1,0 +1,63 @@
+groups:
+  - name: gateway_p0_critical
+    interval: 30s
+    rules:
+      - alert: provider_auth_failed
+        expr: increase(gateway_provider_auth_failed_total{error_code="credential_revoked_or_expired"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: gateway
+          phase: p0
+        annotations:
+          summary: "Błąd uwierzytelnienia u dostawcy LLM (credential_revoked_or_expired)"
+          description: >-
+            Destynacja {{ $labels.destination_id }} ({{ $labels.provider_product_id }})
+            zwróciła błąd uwierzytelnienia credential_revoked_or_expired.
+            Gateway nie wykonuje retry ani fallbacku w P0. Zweryfikuj i zrotuj poświadczenia w magazynie sekretów.
+          runbook: "docs/operations/model-lifecycle.md"
+
+      - alert: budget_store_unavailable
+        expr: increase(gateway_budget_store_unavailable_total[2m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: gateway
+          phase: p0
+        annotations:
+          summary: "Magazyn budżetu niedostępny (fail-closed HTTP 503)"
+          description: >-
+            Operacja {{ $labels.operation }} w środowisku {{ $labels.env }}
+            nie może uzyskać dostępu do magazynu budżetu. Wszystkie nowe wywołania LLM
+            są odrzucane z kodem budget_store_unavailable (HTTP 503).
+          runbook: "ARCHITECTURE_HYBRID_AI.md"
+
+      - alert: outcome_unknown
+        expr: increase(gateway_outcome_unknown_total[5m]) > 0 or gateway_budget_frozen_reservations_count > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: gateway
+          phase: p0
+        annotations:
+          summary: "Wykryto zdarzenia outcome_unknown lub zamrożone rezerwacje budżetu"
+          description: >-
+            Tenant {{ $labels.tenant_id }} / agent {{ $labels.agent_id }} / env {{ $labels.env }}
+            ma nierozstrzygnięte wywołania outcome_unknown lub zamrożone rezerwacje budżetu
+            (HTTP 504, brak fallbacku w P0, TTL klucza 24h). Wymagane uzgodnienie według runbooka.
+          runbook: "docs/runbooks/outcome-unknown-reconciliation.md"
+
+      - alert: model_mismatch
+        expr: increase(gateway_model_mismatch_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: gateway
+          phase: p0
+        annotations:
+          summary: "Niezgodność zwróconego modelu z approved_models/approved_aliases"
+          description: >-
+            Destynacja {{ $labels.destination_id }} zwróciła niezatwierdzony model lub alias
+            dla żądanego modelu {{ $labels.requested_model }} (tenant={{ $labels.tenant_id }},
+            agent={{ $labels.agent_id }}, env={{ $labels.env }}). Odpowiedź została odrzucona (fail-closed).
+          runbook: "docs/operations/model-lifecycle.md"

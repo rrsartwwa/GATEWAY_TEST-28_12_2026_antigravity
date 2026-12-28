@@ -1,0 +1,70 @@
+{
+  "timestamp": "2026-12-28T10:18:05.162378+00:00",
+  "mode": "in_process_asgi",
+  "agent_id": "triage-assistant",
+  "manifest_version": "1.0.0",
+  "dataset": "evals/datasets/triage-holdout-v1.jsonl",
+  "manifest": "prompts/triage-assistant/v1.0.0.manifest.yaml",
+  "n_samples": 240,
+  "n_clusters": 40,
+  "cluster_level_counts": {
+    "document_id": 120,
+    "client_id": 72,
+    "template_id": 48
+  },
+  "outcomes": {
+    "valid": 222,
+    "invalid_json": 7,
+    "schema_invalid": 6,
+    "truncated": 5,
+    "rejected": 0
+  },
+  "http_errors": 0,
+  "quality_metrics": {
+    "category_match_rate": 0.925,
+    "priority_match_rate": 0.925,
+    "exact_match_rate": 0.925
+  },
+  "total_attempts": 240,
+  "avg_attempts_per_request": 1.0,
+  "models_used": {
+    "gemini-2.5-flash": 240
+  },
+  "total_cost_usd": 0.062728,
+  "avg_cost_usd": 0.00026137,
+  "gate": {
+    "passed": true,
+    "checks": {
+      "min_samples": true,
+      "min_clusters": true,
+      "wilson_lower_bound": true
+    },
+    "reasons": [],
+    "thresholds": {
+      "min_samples": 200,
+      "min_clusters": 30,
+      "n_resamples": 10000,
+      "wilson_lower_bound_min": 0.8
+    },
+    "n_samples": 240,
+    "n_clusters": 40,
+    "successes": 222,
+    "point_estimate": 0.925,
+    "wilson_95": {
+      "lower": 0.8845739334081344,
+      "upper": 0.9520352346415408
+    },
+    "bootstrap_95": {
+      "point_estimate": 0.925,
+      "ci_lower_95": 0.8916666666666667,
+      "ci_upper_95": 0.9583333333333334,
+      "n_samples": 240,
+      "n_clusters": 40,
+      "n_resamples": 10000,
+      "design_effect": 0.9447176783744444,
+      "srs_se": 0.017001838135919302,
+      "clustered_se": 0.01652520662216097
+    }
+  },
+  "passed": true
+}

@@ -1,0 +1,71 @@
+name: Security and Contract Integrity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  verify-atomic-bundle:
+    name: Verify Atomic Bundle & Cross-Runtime Contract Hash
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install pyyaml jsonschema pytest
+
+      - name: Verify Python and Node contract_hash parity and atomic bundle integrity
+        run: |
+          MANIFEST="prompts/triage-assistant/v1.0.0.manifest.yaml"
+          BUNDLE_FILE="prompts/triage-assistant/bundle.sha256"
+
+          PY_HASH=$(PYTHONPATH=src python -c "from gateway.contract import verify_manifest_integrity; res = verify_manifest_integrity('${MANIFEST}'); print(res['contract_hash'])")
+          NODE_HASH=$(node scripts/verify_contract_hash.mjs "${MANIFEST}" --verify-bundle)
+          EXPECTED_HASH=$(tr -d '[:space:]' < "${BUNDLE_FILE}")
+
+          echo "Python hash:   ${PY_HASH}"
+          echo "Node hash:     ${NODE_HASH}"
+          echo "bundle.sha256: ${EXPECTED_HASH}"
+
+          test "${PY_HASH}" = "${NODE_HASH}"
+          test "${PY_HASH}" = "${EXPECTED_HASH}"
+
+      - name: Verify deployments.yaml contract_hash matches bundle
+        run: |
+          PYTHONPATH=src python -c "
+          import yaml
+          from pathlib import Path
+          expected = Path('prompts/triage-assistant/bundle.sha256').read_text(encoding='utf-8').strip()
+          deps = yaml.safe_load(Path('gateway/deployments.yaml').read_text(encoding='utf-8'))['deployments']
+          assert deps, 'No deployments defined'
+          for dep in deps:
+              if dep.get('manifest_ref') == 'prompts/triage-assistant/v1.0.0.manifest.yaml':
+                  assert dep['contract_hash'] == expected, f\"Mismatch for {dep}: {dep['contract_hash']} != {expected}\"
+          print('deployments.yaml matches bundle.sha256')
+          "

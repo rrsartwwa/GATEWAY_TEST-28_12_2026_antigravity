@@ -1,0 +1,8 @@
+{
+  "_non_authoritative": true,
+  "_note": "Non-authoritative export from AI Studio; v1.0.0.manifest.yaml is the source of truth.",
+  "model": "gemini-2.5-flash",
+  "temperature": 0.2,
+  "maxOutputTokens": 512,
+  "responseMimeType": "application/json"
+}

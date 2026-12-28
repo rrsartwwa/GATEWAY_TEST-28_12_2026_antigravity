@@ -1,0 +1,44 @@
+manifest_version: "0.2"
+agent_id: "triage-assistant"
+version: "1.0.0"
+
+prompt:
+  template_ref: "prompts/triage-assistant/v1.0.0.prompt.md"
+  template_sha256: "82710781607790cb660833f443e56596644637232dd3a36a180e757a59451a0d"
+  output_schema_ref: "prompts/triage-assistant/schema.v1.json"
+  output_schema_sha256: "04cbbcbbf75c0068b14d20d02844991be066917558e09469d87328ea92628f52"
+
+model_policy:
+  destination_ref: "destinations/cloud_primary.gemini_api.eu.v1.yaml"
+  destination_sha256: "326029319ab857049648ef314fdc7636e4bc3edf1f7851d6bbb4d8e5f83c9d6c"
+  model: "gemini-2.5-flash"
+  temperature: 0.2
+  max_output_tokens: 512
+
+limits:
+  max_total_deadline_ms: 15000
+  max_retries: 2
+  backoff_base_ms: 250
+  backoff_max_ms: 2000
+  retry_after_honor: true
+
+data_policy:
+  data_classification: "internal"
+  pii_policy_action: "redact"
+
+evals:
+  datasets:
+    smoke:
+      ref: "evals/datasets/triage-smoke-50.jsonl"
+      sha256: "e3856a286bec5aa1d60bb3f1faa77cc809e3b9bf6822086874da3b17354914da"
+    dev:
+      ref: "evals/datasets/triage-dev-v1.jsonl"
+      sha256: "2a5c65945e66ed4541e42ac32215d8e2ab90ba01aabaa483ca714f67397f84de"
+    holdout:
+      ref: "evals/datasets/triage-holdout-v1.jsonl"
+      sha256: "347d1c54db366bd79f6eb0fd7803ff71f9f1e76eb856919e43a9ecdf3bc80fb1"
+  gate:
+    min_samples: 200
+    min_clusters: 30
+    bootstrap_resamples: 10000
+    wilson_lower_bound_min: 0.8

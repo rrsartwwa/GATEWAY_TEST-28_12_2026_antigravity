@@ -1,0 +1,5 @@
+# Require explicit review for contract, destination, gateway registry, and eval dataset changes.
+/prompts/ @your-username
+/destinations/ @your-username
+/gateway/ @your-username
+/evals/datasets/ @your-username

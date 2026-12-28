@@ -1,0 +1,17 @@
+budgets:
+  - budget_account_id: "ba-tenant-pilot-triage-prod"
+    tenant_id: "tenant-pilot"
+    agent_id: "triage-assistant"
+    env: "prod"
+    window: "UTC_DAY"
+    max_cost_usd_per_request: 0.05
+    daily_limit_usd: 50.0
+    monthly_limit_usd: 1000.0
+  - budget_account_id: "ba-tenant-pilot-triage-eval"
+    tenant_id: "tenant-pilot"
+    agent_id: "triage-assistant"
+    env: "eval"
+    window: "UTC_DAY"
+    max_cost_usd_per_request: 0.05
+    daily_limit_usd: 25.0
+    monthly_limit_usd: 250.0
