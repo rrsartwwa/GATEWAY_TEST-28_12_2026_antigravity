@@ -529,9 +529,9 @@ Wymaga działającego runtime Gateway. Testy **1–10** są **blokerami must-hav
 | # | Test negatywny | Oczekiwany wynik fail-closed |
 |---|---|---|
 | 11 | Odrzucone poświadczenie u dostawcy (HTTP `401`/`403`) | Kod błędu **`credential_revoked_or_expired`** (nigdy `key_revoked_or_expired`), brak retry, metryka `provider_auth_failed`. |
-| 12 | Ponowne użycie `Idempotency-Key` z innym payloadem | HTTP `409` (`idempotency_key_payload_mismatch`). |
+| 12 | Ponowne użycie `Idempotency-Key` z innym payloadem | HTTP `409` (`idempotency_conflict`). |
 | 13 | Równoległe żądanie z tym samym `Idempotency-Key` w stanie `in_flight` | HTTP `409` (`request_in_flight`), brak drugiego wyjścia do dostawcy. |
-| 14 | Odpowiedź dostawcy niezgodna z `schema.v1.json` (np. dodatkowe pole `additionalProperties`) | HTTP `422`, brak zwrotu niepoprawnego JSON. |
+| 14 | Odpowiedź dostawcy niezgodna z `schema.v1.json` (np. dodatkowe pole `additionalProperties`) | HTTP `200` z `outcome: "schema_invalid"` oraz `data: null` (nigdy nie zwraca niezwalidowanego payloadu jako `data`, aby eval runner mógł zliczać wszystkie koszyki wyników). |
 | 15 | Wykrycie PII przy `pii_policy_action: redact` / `block` | Brak surowego PII w żądaniu do dostawcy (lub HTTP `422` dla `block`) oraz brak surowego PII w logach audytu. |
 | 16 | Nagłówek `Retry-After` przekraczający pozostały `max_total_deadline_ms` | Natychmiastowe przerwanie retry, brak przekroczenia całkowitego deadline'u. |
 | 17 | Brak lub podwójna aktywna wersja w `gateway/pricing.yaml` | Fail-closed przy ładowaniu/wywołaniu. |

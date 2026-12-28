@@ -39,3 +39,7 @@ node_modules/
 # Local runtime / logs
 *.log
 tmp/
+data/
+*.db
+*.db-wal
+*.db-shm

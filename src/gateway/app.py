@@ -11,7 +11,7 @@ from typing import Any, Callable, Mapping
 
 import jsonschema
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from gateway.audit import (
@@ -21,6 +21,7 @@ from gateway.audit import (
     InMemoryAuditSink,
     build_audit_record,
 )
+from gateway.metrics import MetricsRegistry, PROMETHEUS_CONTENT_TYPE
 from gateway.budget import (
     BudgetExceededError,
     BudgetStore,
@@ -142,6 +143,7 @@ def create_app(
     endpoint_env: str = "prod",
     now_fn: Callable[[], Any] | None = None,
     sleep_fn: Callable[[float], Any] | None = None,
+    metrics_registry: MetricsRegistry | None = None,
 ) -> FastAPI:
     """Create the FastAPI gateway application wired to a validated bundle."""
     b_store: BudgetStore = budget_store if budget_store is not None else InMemoryBudgetStore()
@@ -152,6 +154,7 @@ def create_app(
     )
     au_sink: AuditSink = audit_sink if audit_sink is not None else InMemoryAuditSink()
     al_sink: AlertSink = alert_sink if alert_sink is not None else InMemoryAlertSink()
+    metrics: MetricsRegistry = metrics_registry if metrics_registry is not None else MetricsRegistry()
     config_hash = bundle.get("deployment_config_hash") or deployment_config_hash(dict(bundle))
 
     app = FastAPI(title="Hybrid AI Gateway", version="0.2.0")
@@ -163,6 +166,10 @@ def create_app(
             "env": endpoint_env,
             "deployment_config_hash": config_hash,
         }
+
+    @app.get("/metrics")
+    async def metrics_endpoint() -> PlainTextResponse:
+        return PlainTextResponse(metrics.render(), media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.post("/v1/infer")
     async def infer(request: Request, body: InferRequest) -> JSONResponse:
@@ -353,6 +360,27 @@ def create_app(
             output_tokens: int = 0,
             cost_usd: float = 0.0,
         ) -> None:
+            metrics.inc_counter(
+                "gateway_requests_total",
+                {
+                    "tenant_id": identity.tenant_id,
+                    "agent_id": identity.agent_id,
+                    "env": endpoint_env,
+                    "status_code": status_code,
+                    "outcome": outcome,
+                },
+            )
+            if cost_usd > 0.0:
+                metrics.inc_counter(
+                    "gateway_cost_usd_total",
+                    {
+                        "tenant_id": identity.tenant_id,
+                        "agent_id": identity.agent_id,
+                        "env": endpoint_env,
+                        "model": selected_model,
+                    },
+                    amount=cost_usd,
+                )
             latency_ms = round((time.monotonic() - started) * 1000.0, 3)
             au_sink.record(
                 build_audit_record(
@@ -410,6 +438,10 @@ def create_app(
                     "budget_account_id": identity.budget_account_id,
                     "request_id": request_id,
                 },
+            )
+            metrics.inc_counter(
+                "gateway_budget_store_unavailable_total",
+                {"operation": "reserve", "env": endpoint_env},
             )
             emit_audit(
                 status_code=503,
@@ -475,6 +507,22 @@ def create_app(
                     "attempts_count": exc.attempts_count,
                 },
             )
+            metrics.inc_counter(
+                "gateway_outcome_unknown_total",
+                {
+                    "tenant_id": identity.tenant_id,
+                    "agent_id": identity.agent_id,
+                    "env": endpoint_env,
+                },
+            )
+            metrics.inc_gauge(
+                "gateway_budget_frozen_reservations_count",
+                {
+                    "tenant_id": identity.tenant_id,
+                    "agent_id": identity.agent_id,
+                    "env": endpoint_env,
+                },
+            )
             emit_audit(
                 status_code=504,
                 outcome="outcome_unknown",
@@ -490,6 +538,14 @@ def create_app(
                 "request_id": request_id,
             }
             i_store.fail_before_provider(composite_key, 502, err_body)
+            metrics.inc_counter(
+                "gateway_provider_auth_failed_total",
+                {
+                    "error_code": "credential_revoked_or_expired",
+                    "destination_id": destination.get("destination_id", ""),
+                    "provider_product_id": destination.get("provider_product_id", ""),
+                },
+            )
             emit_audit(
                 status_code=502,
                 outcome="failed_before_provider",
@@ -514,6 +570,16 @@ def create_app(
                 "cost_usd": cost_usd,
             }
             i_store.complete(composite_key, 502, err_body)
+            metrics.inc_counter(
+                "gateway_model_mismatch_total",
+                {
+                    "destination_id": destination.get("destination_id", ""),
+                    "requested_model": selected_model,
+                    "tenant_id": identity.tenant_id,
+                    "agent_id": identity.agent_id,
+                    "env": endpoint_env,
+                },
+            )
             emit_audit(
                 status_code=502,
                 outcome="model_mismatch",
