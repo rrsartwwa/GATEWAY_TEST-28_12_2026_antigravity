@@ -35,6 +35,13 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+FROZEN_EU_DESTINATION = {
+    "destination_id": "cloud_primary.gemini_api.eu.v1",
+    "provider_product_id": "google.gemini_api.vertex_eu",
+    "region": "europe-west4",
+}
+
+
 def _sample_schema() -> dict:
     return {
         "type": "object",
@@ -95,11 +102,14 @@ def test_gemini_provider_valid_structured_response() -> None:
                 schema=_sample_schema(),
                 temperature=0.2,
                 max_output_tokens=512,
-                destination={},
+                destination=FROZEN_EU_DESTINATION,
                 timeout_ms=5000,
             )
 
     resp = _run(exercise())
+    assert captured["url"].startswith(
+        "https://europe-west4-aiplatform.googleapis.com/v1/publishers/google"
+    )
     assert captured["url"].endswith("/models/gemini-2.5-flash:generateContent")
     assert captured["api_key"] == "test-key"
     gen_cfg = captured["json"]["generationConfig"]
@@ -120,7 +130,7 @@ def test_gemini_provider_max_tokens_maps_to_length() -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     resp = _run(exercise())
     assert resp.finish_reason == "length"
@@ -136,7 +146,7 @@ def test_gemini_provider_missing_model_version_fails_closed_value() -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     resp = _run(exercise())
     assert resp.provider_reported_model == ""
@@ -150,7 +160,7 @@ def test_gemini_provider_auth_errors(status_code: int) -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     with pytest.raises(ProviderAuthError, match="credential_revoked_or_expired"):
         _run(exercise())
@@ -163,7 +173,7 @@ def test_gemini_provider_429_parses_retry_after() -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     with pytest.raises(ProviderTransientError) as exc_info:
         _run(exercise())
@@ -177,7 +187,7 @@ def test_gemini_provider_read_timeout_is_outcome_unknown() -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     with pytest.raises(ProviderTimeoutAfterSendError):
         _run(exercise())
@@ -190,7 +200,7 @@ def test_gemini_provider_connect_error_is_transient() -> None:
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             adapter = GeminiProviderClient(api_key="test-key", http_client=client)
-            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000)
+            return await adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000)
 
     with pytest.raises(ProviderTransientError):
         _run(exercise())
@@ -200,7 +210,7 @@ def test_gemini_provider_missing_api_key_raises_auth_error(monkeypatch: pytest.M
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     adapter = GeminiProviderClient(api_key=None)
     with pytest.raises(ProviderAuthError, match="credential_revoked_or_expired"):
-        _run(adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, {}, 5000))
+        _run(adapter.generate("gemini-2.5-flash", "p", "i", _sample_schema(), 0.2, 512, FROZEN_EU_DESTINATION, 5000))
 
 
 # ---------------------------------------------------------------------------

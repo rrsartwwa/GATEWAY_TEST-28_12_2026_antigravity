@@ -11,10 +11,10 @@ from typing import Any
 from fastapi import FastAPI
 
 from gateway.app import create_app
-from gateway.config import load_bundle
-from gateway.gemini_provider import GeminiProviderClient
+from gateway.config import get_destination, load_bundle
+from gateway.gemini_provider import GeminiProviderClient, resolve_destination_base_url
 from gateway.jwt_auth import HS256TokenVerifier
-from gateway.metrics import MetricsRegistry
+from gateway.metrics import MetricsRegistry, sync_frozen_metrics
 from gateway.stores_sqlite import SQLiteBudgetStore, SQLiteIdempotencyStore
 
 
@@ -60,6 +60,13 @@ def create_production_app(repo_root: str | Path | None = None) -> FastAPI:
     load_dotenv_file(root / ".env")
 
     endpoint_env = os.environ.get("GATEWAY_ENV", "prod").strip() or "prod"
+    env_base_url = os.environ.get("GEMINI_BASE_URL", "").strip()
+    if endpoint_env == "prod" and env_base_url:
+        raise RuntimeError(
+            "GEMINI_BASE_URL override is forbidden in prod; "
+            "endpoint must come from frozen destinations/*.yaml"
+        )
+
     jwt_secret = os.environ.get("GATEWAY_JWT_SECRET", "").strip()
     if not jwt_secret:
         raise RuntimeError("GATEWAY_JWT_SECRET must be set to start the production gateway")
@@ -68,11 +75,25 @@ def create_production_app(repo_root: str | Path | None = None) -> FastAPI:
         db_path = root / db_path
 
     bundle = load_bundle(root)
+    # Fail-closed at startup if any active deployment destination lacks a valid frozen endpoint.
+    for dep in bundle.get("deployments", {}).get("deployments", []):
+        if dep.get("status") == "active" and dep.get("env") == endpoint_env:
+            dest = get_destination(bundle, dep["destination_id"])
+            if dest is None:
+                raise RuntimeError(f"Destination {dep['destination_id']!r} not found in bundle")
+            resolve_destination_base_url(
+                dest,
+                endpoint_env=endpoint_env,
+                env_override=env_base_url or None,
+            )
+
     budget_store = SQLiteBudgetStore(db_path)
     idempotency_store = SQLiteIdempotencyStore(db_path)
     token_verifier = HS256TokenVerifier(jwt_secret)
-    provider = GeminiProviderClient()
+    provider = GeminiProviderClient(endpoint_env=endpoint_env)
     metrics = MetricsRegistry()
+    # Hydrate frozen reservation gauge from durable SQLite state across restarts.
+    sync_frozen_metrics(budget_store, metrics, bundle)
 
     app = create_app(
         bundle=bundle,

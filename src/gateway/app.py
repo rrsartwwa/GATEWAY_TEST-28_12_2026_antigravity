@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -21,7 +22,8 @@ from gateway.audit import (
     InMemoryAuditSink,
     build_audit_record,
 )
-from gateway.metrics import MetricsRegistry, PROMETHEUS_CONTENT_TYPE
+from gateway.metrics import MetricsRegistry, PROMETHEUS_CONTENT_TYPE, sync_frozen_metrics
+from gateway.pii import PIIBlockedError, scan_and_apply_pii_policy
 from gateway.budget import (
     BudgetExceededError,
     BudgetStore,
@@ -59,6 +61,8 @@ from gateway.provider import (
     ProviderTransientError,
     call_provider_with_policy,
 )
+
+logger = logging.getLogger(__name__)
 
 CLASSIFICATION_RANKS: dict[str, int] = {
     "public": 0,
@@ -169,6 +173,13 @@ def create_app(
 
     @app.get("/metrics")
     async def metrics_endpoint() -> PlainTextResponse:
+        # Refresh frozen reservation gauges from the backing store on every scrape
+        # so external CLI reconciliations are visible without restarting uvicorn.
+        # Fail-soft on scrape so budget_store_unavailable remains observable during DB outages.
+        try:
+            sync_frozen_metrics(b_store, metrics, bundle)
+        except Exception as exc:
+            logger.warning("Failed to sync frozen reservation metrics during /metrics scrape: %s", exc)
         return PlainTextResponse(metrics.render(), media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.post("/v1/infer")
@@ -295,60 +306,6 @@ def create_app(
                 },
             )
 
-        # 7. Idempotency check.
-        payload_hash = hashlib.sha256(
-            canonical_json_bytes(
-                {
-                    "input": body.input,
-                    "data_classification": effective_classification,
-                    "metadata": body.metadata,
-                    "contract_hash": identity.active_contract_hash,
-                }
-            )
-        ).hexdigest()
-        composite_key = (
-            identity.tenant_id,
-            identity.agent_id,
-            endpoint_env,
-            "/v1/infer",
-            idempotency_key,
-        )
-        try:
-            idem_status, idem_record = i_store.begin(composite_key, payload_hash)
-        except IdempotencyConflictError:
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "error_code": "idempotency_conflict",
-                    "detail": "Idempotency-Key reused with different payload",
-                    "request_id": request_id,
-                },
-            )
-        except IdempotencyInFlightError:
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "error_code": "idempotency_in_flight",
-                    "detail": "Request with this Idempotency-Key is already in flight",
-                    "request_id": request_id,
-                },
-            )
-
-        if idem_status == "replay":
-            return JSONResponse(
-                status_code=idem_record.status_code or 200,
-                content=idem_record.response_body or {},
-                headers={"Idempotency-Replayed": "true"},
-            )
-        if idem_status == "outcome_unknown":
-            replay_body = dict(idem_record.response_body or {})
-            replay_body.setdefault("error_code", "outcome_unknown")
-            return JSONResponse(
-                status_code=504,
-                content=replay_body,
-                headers={"Idempotency-Replayed": "true"},
-            )
-
         def emit_audit(
             *,
             status_code: int,
@@ -409,6 +366,95 @@ def create_app(
                     latency_ms=latency_ms,
                     timestamp=now_dt.isoformat(),
                 )
+            )
+
+        # 6b. Apply deterministic PII policy BEFORE hashing, idempotency, or provider call.
+        pii_action = str(data_policy.get("pii_policy_action", "redact"))
+        try:
+            effective_input, _detected_pii = scan_and_apply_pii_policy(body.input, pii_action)
+        except PIIBlockedError as exc:
+            emit_audit(
+                status_code=422,
+                outcome="pii_blocked",
+                error_code="pii_blocked",
+            )
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "error_code": "pii_blocked",
+                    "detail": str(exc),
+                    "detected_types": exc.detected_types,
+                    "request_id": request_id,
+                },
+            )
+        except ValueError as exc:
+            emit_audit(
+                status_code=500,
+                outcome="pii_policy_error",
+                error_code="invalid_pii_policy",
+            )
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "error_code": "invalid_pii_policy",
+                    "detail": str(exc),
+                    "request_id": request_id,
+                },
+            )
+
+        # 7. Idempotency check (one-way SHA-256 over raw input so different raw PII
+        # values with the same Idempotency-Key return 409 Conflict; raw text is never stored).
+        payload_hash = hashlib.sha256(
+            canonical_json_bytes(
+                {
+                    "input": body.input,
+                    "data_classification": effective_classification,
+                    "metadata": body.metadata,
+                    "contract_hash": identity.active_contract_hash,
+                }
+            )
+        ).hexdigest()
+        composite_key = (
+            identity.tenant_id,
+            identity.agent_id,
+            endpoint_env,
+            "/v1/infer",
+            idempotency_key,
+        )
+        try:
+            idem_status, idem_record = i_store.begin(composite_key, payload_hash)
+        except IdempotencyConflictError:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error_code": "idempotency_conflict",
+                    "detail": "Idempotency-Key reused with different payload",
+                    "request_id": request_id,
+                },
+            )
+        except IdempotencyInFlightError:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error_code": "idempotency_in_flight",
+                    "detail": "Request with this Idempotency-Key is already in flight",
+                    "request_id": request_id,
+                },
+            )
+
+        if idem_status == "replay":
+            return JSONResponse(
+                status_code=idem_record.status_code or 200,
+                content=idem_record.response_body or {},
+                headers={"Idempotency-Replayed": "true"},
+            )
+        if idem_status == "outcome_unknown":
+            replay_body = dict(idem_record.response_body or {})
+            replay_body.setdefault("error_code", "outcome_unknown")
+            return JSONResponse(
+                status_code=504,
+                content=replay_body,
+                headers={"Idempotency-Replayed": "true"},
             )
 
         # 8. Reserve budget BEFORE calling provider.
@@ -476,7 +522,7 @@ def create_app(
                 model=selected_model,
                 approved_aliases=model.get("approved_aliases", []),
                 prompt=prompt_text,
-                input_text=body.input,
+                input_text=effective_input,
                 schema=schema,
                 temperature=float(model_policy.get("temperature", 0.0)),
                 max_output_tokens=int(model_policy.get("max_output_tokens", 512)),

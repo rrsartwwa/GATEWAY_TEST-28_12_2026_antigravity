@@ -101,3 +101,32 @@ class MetricsRegistry:
                     formatted_val = int(val) if val.is_integer() and mtype in ("counter", "gauge") and metric_name != "gateway_cost_usd_total" else val
                     lines.append(f"{metric_name}{_format_labels(labels)} {formatted_val}")
         return "\n".join(lines) + "\n"
+
+
+def sync_frozen_metrics(
+    budget_store: Any,
+    metrics: MetricsRegistry,
+    bundle: Mapping[str, Any],
+) -> None:
+    """Hydrate/refresh gateway_budget_frozen_reservations_count from durable budget store."""
+    deployments = bundle.get("deployments", {}).get("deployments", [])
+    get_count = getattr(budget_store, "get_frozen_reservations_count", None)
+    if not callable(get_count):
+        return
+    for dep in deployments:
+        if dep.get("status") != "active":
+            continue
+        account_id = dep.get("budget_account_id")
+        if not account_id:
+            continue
+        count = get_count(account_id)
+        metrics.set_gauge(
+            "gateway_budget_frozen_reservations_count",
+            {
+                "tenant_id": dep["tenant_id"],
+                "agent_id": dep["agent_id"],
+                "env": dep["env"],
+            },
+            value=float(count),
+        )
+
