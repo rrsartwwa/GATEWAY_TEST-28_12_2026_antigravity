@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from typing import Literal
+
 from gateway.budget import BudgetReservation, InMemoryBudgetStore
 
 
@@ -83,6 +86,32 @@ class MockBudgetStore:
         reservation = self._inner.freeze(reservation_id)
         self._tracked[reservation.reservation_id] = reservation
         return reservation
+
+    def mark_expired_unreconciled(self, reservation_id: str) -> BudgetReservation:
+        reservation = self._inner.mark_expired_unreconciled(reservation_id)
+        self._tracked[reservation.reservation_id] = reservation
+        return reservation
+
+    def reconcile(
+        self,
+        reservation_id: str,
+        action: Literal["settle", "release"],
+        actual_cost_usd: float | int | str | Decimal = 0.0,
+        operator: str = "",
+        note: str = "",
+    ) -> BudgetReservation:
+        reservation = self._inner.reconcile(
+            reservation_id,
+            action=action,
+            actual_cost_usd=actual_cost_usd,
+            operator=operator,
+            note=note,
+        )
+        self._tracked[reservation.reservation_id] = reservation
+        return reservation
+
+    def get_frozen_reservations_count(self, budget_account_id: str | None = None) -> int:
+        return self._inner.get_frozen_reservations_count(budget_account_id)
 
     def get_spent_usd(self, account_id: str) -> float:
         return self._inner.get_spent_usd(account_id)

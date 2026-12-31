@@ -1,11 +1,11 @@
-"""Gemini API (generateContent) provider client adapter."""
+"""Gemini API (generateContent) provider client adapter with frozen destination routing."""
 
 from __future__ import annotations
 
 import os
-from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
-from typing import Any
+from email.utils import parsedate_to_datetime
+from typing import Any, Mapping
 
 import httpx
 
@@ -16,7 +16,53 @@ from gateway.provider import (
     ProviderTransientError,
 )
 
-DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+# Canonical frozen destination endpoints keyed by (provider_product_id, region).
+# Production endpoints MUST come from the frozen destination YAML (or this canonical table),
+# never from an unhashed environment variable.
+_FROZEN_DESTINATION_ENDPOINTS: dict[tuple[str, str], str] = {
+    ("google.gemini_api.vertex_eu", "europe-west4"): "https://europe-west4-aiplatform.googleapis.com/v1/publishers/google",
+    ("google.gemini_api.vertex_eu", "europe-west1"): "https://europe-west1-aiplatform.googleapis.com/v1/publishers/google",
+    ("google.gemini_api.vertex_eu", "europe-west3"): "https://europe-west3-aiplatform.googleapis.com/v1/publishers/google",
+}
+_AI_STUDIO_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def resolve_destination_base_url(
+    destination: Mapping[str, Any],
+    *,
+    endpoint_env: str = "prod",
+    env_override: str | None = None,
+) -> str:
+    """Resolve the upstream base URL from a frozen destination descriptor.
+
+    In 'prod', any non-empty GEMINI_BASE_URL override is rejected fail-closed with
+    RuntimeError so an unhashed .env variable cannot silently redirect EU traffic.
+    """
+    override = (env_override or "").strip()
+    if endpoint_env == "prod" and override:
+        raise RuntimeError(
+            "GEMINI_BASE_URL override is forbidden in prod; "
+            "endpoint must come from frozen destinations/*.yaml"
+        )
+    if endpoint_env != "prod" and override:
+        return override.rstrip("/")
+
+    explicit = destination.get("endpoint_base_url")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip().rstrip("/")
+
+    provider_product_id = str(destination.get("provider_product_id", "")).strip()
+    region = str(destination.get("region", "")).strip()
+    if provider_product_id == "google.gemini_api.ai_studio":
+        return _AI_STUDIO_BASE_URL
+    frozen = _FROZEN_DESTINATION_ENDPOINTS.get((provider_product_id, region))
+    if frozen is not None:
+        return frozen
+
+    raise ValueError(
+        f"No canonical frozen endpoint configured for destination "
+        f"({provider_product_id!r}, {region!r})"
+    )
 
 
 def _parse_retry_after_ms(value: str | None) -> int | None:
@@ -56,11 +102,13 @@ class GeminiProviderClient:
         self,
         api_key: str | None = None,
         *,
-        base_url: str = DEFAULT_GEMINI_BASE_URL,
+        base_url: str | None = None,
+        endpoint_env: str = "prod",
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._explicit_api_key = api_key
-        self._base_url = base_url.rstrip("/")
+        self._explicit_base_url = base_url.rstrip("/") if isinstance(base_url, str) and base_url.strip() else None
+        self._endpoint_env = endpoint_env
         self._http_client = http_client
 
     def _resolve_api_key(self) -> str:
@@ -69,6 +117,17 @@ class GeminiProviderClient:
         if not key:
             raise ProviderAuthError("credential_revoked_or_expired")
         return key
+
+    def _resolve_url(self, model: str, destination: Mapping[str, Any]) -> str:
+        if self._explicit_base_url is not None:
+            base = self._explicit_base_url
+        else:
+            base = resolve_destination_base_url(
+                destination,
+                endpoint_env=self._endpoint_env,
+                env_override=os.environ.get("GEMINI_BASE_URL"),
+            )
+        return f"{base}/models/{model}:generateContent"
 
     async def generate(
         self,
@@ -81,9 +140,8 @@ class GeminiProviderClient:
         destination: dict[str, Any],
         timeout_ms: int,
     ) -> ProviderResponse:
-        del destination  # Destination metadata is verified upstream by the gateway.
         api_key = self._resolve_api_key()
-        url = f"{self._base_url}/models/{model}:generateContent"
+        url = self._resolve_url(model, destination)
         payload: dict[str, Any] = {
             "systemInstruction": {
                 "parts": [{"text": prompt}],
