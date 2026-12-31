@@ -454,7 +454,7 @@ def test_12_env_claim_spoofing_ignored_env_comes_from_endpoint(
     h = _make_harness(bundle=base_bundle, endpoint_env=endpoint_env)
     resp = h["client"].post(
         "/v1/infer",
-        headers=_headers(token=token, idempotency_key=f"idem-spoof-{endpoint_env}-{token}"),
+        headers=_headers(token=token, idempotency_key=f"idem-spoof-{endpoint_env}-{token}"),  # gitleaks:allow
         json={"input": "Env spoofing attempt."},
     )
     assert resp.status_code == expected_status

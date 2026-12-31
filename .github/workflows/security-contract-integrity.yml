@@ -7,7 +7,7 @@ on:
 
 jobs:
   secret-scan:
-    name: Secret Scan (gitleaks)
+    name: secret-scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,7 +21,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   verify-atomic-bundle:
-    name: Verify Atomic Bundle & Cross-Runtime Contract Hash
+    name: verify-atomic-bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -69,3 +69,21 @@ jobs:
                   assert dep['contract_hash'] == expected, f\"Mismatch for {dep}: {dep['contract_hash']} != {expected}\"
           print('deployments.yaml matches bundle.sha256')
           "
+
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install pyyaml jsonschema pytest httpx fastapi pydantic numpy
+
+      - name: Run full pytest suite (14B, eval runner, production layers)
+        run: pytest -v
